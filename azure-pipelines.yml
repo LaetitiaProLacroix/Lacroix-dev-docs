@@ -1,0 +1,87 @@
+trigger:
+  branches:
+    include:
+      - main
+      - devleti
+  paths:
+    include:
+      - Modeles_TimesSeries/docs/**
+      - '**/*.md'
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  SOURCE_DOCS_PATH: 'Modeles_TimesSeries/docs'
+  TARGET_DOCS_REPO: 'https://github.com/LaetitiaProLacroix/Lacroix-dev-docs.git'
+  TARGET_DOCS_BRANCH: 'main'
+  PROJECT_SLUG: 'projet-conso-energ'
+  TARGET_DOCS_PATH: 'docs/$(PROJECT_SLUG)'
+
+steps:
+  # Checkout repo source
+  - checkout: self
+    fetchDepth: 0
+    displayName: 'Checkout source repo (DBT)'
+
+  # Installer rsync
+  - task: Bash@3
+    displayName: 'Install rsync'
+    inputs:
+      targetType: 'inline'
+      script: |
+        sudo apt-get update
+        sudo apt-get install -y rsync
+
+  # Clone repo docs cible
+  - task: Bash@3
+    displayName: 'Clone target docs repo'
+    inputs:
+      targetType: 'inline'
+      script: |
+        mkdir -p shared-docs
+        cd shared-docs
+        git clone \
+          --depth 1 \
+          --branch $(TARGET_DOCS_BRANCH) \
+          https://x-access-token:$(PAT_DOC_REPO)@github.com/LaetitiaProLacroix/Lacroix-dev-docs.git .
+        git config user.email "azure-devops@lacroix-dev.local"
+        git config user.name "Azure DevOps Auto Sync"
+
+  # Sync docs avec rsync --delete
+  - task: Bash@3
+    displayName: 'Sync docs from source to target'
+    inputs:
+      targetType: 'inline'
+      script: |
+        mkdir -p shared-docs/$(TARGET_DOCS_PATH)
+        rsync -av --delete \
+          $(System.DefaultWorkingDirectory)/$(SOURCE_DOCS_PATH)/ \
+          shared-docs/$(TARGET_DOCS_PATH)/
+
+  # Vérifier changements et commit/push
+  - task: Bash@3
+    displayName: 'Commit and push if changes'
+    inputs:
+      targetType: 'inline'
+      script: |
+        cd shared-docs
+        git add $(TARGET_DOCS_PATH)
+
+        # Vérifier s'il y a des changements
+        if ! git diff --cached --quiet; then
+          git commit -m "docs($(PROJECT_SLUG)): auto-sync from $(Build.SourceBranch) [skip ci]"
+          git push origin $(TARGET_DOCS_BRANCH)
+          echo "✓ Docs synced and pushed"
+        else
+          echo "✓ No changes detected, skipping push"
+        fi
+
+  # Nettoyage
+  - task: Bash@3
+    displayName: 'Cleanup'
+    condition: always()
+    inputs:
+      targetType: 'inline'
+      script: |
+        rm -rf shared-docs
